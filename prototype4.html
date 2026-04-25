@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FairnessInspector - Bias Detection & Mitigation</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: system-ui, 'Segoe UI', sans-serif;
+            background: #f1f5f9;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 2rem;
+        }
+        .fairness-card {
+            max-width: 700px;
+            width: 100%;
+            background: white;
+            border-radius: 2rem;
+            box-shadow: 0 20px 30px -12px rgba(0,0,0,0.15);
+            overflow: hidden;
+        }
+        .header {
+            background: #1e1b4b;
+            color: white;
+            padding: 1.5rem;
+        }
+        .content {
+            padding: 2rem;
+        }
+        .dataset-info {
+            background: #f8fafc;
+            border-radius: 1rem;
+            padding: 1rem;
+            margin-bottom: 1rem;
+            border: 1px solid #e2e8f0;
+        }
+        .metric-panel {
+            background: #fefce8;
+            padding: 1rem;
+            border-radius: 1rem;
+            margin: 1rem 0;
+        }
+        .bias-flag {
+            background: #fee2e2;
+            border-left: 5px solid #dc2626;
+            padding: 1rem;
+            border-radius: 0.8rem;
+        }
+        .fair-flag {
+            background: #dcfce7;
+            border-left: 5px solid #16a34a;
+            padding: 1rem;
+        }
+        button {
+            background: #4f46e5;
+            color: white;
+            border: none;
+            padding: 0.6rem 1.2rem;
+            border-radius: 2rem;
+            font-weight: 500;
+            cursor: pointer;
+            margin-right: 0.8rem;
+            margin-bottom: 0.6rem;
+        }
+        button.outline {
+            background: white;
+            border: 1px solid #4f46e5;
+            color: #4f46e5;
+        }
+        .btn-warning {
+            background: #ea580c;
+        }
+        hr {
+            margin: 1rem 0;
+        }
+        .code-block {
+            font-family: monospace;
+            font-size: 0.75rem;
+            background: #0f172a;
+            color: #e2e8f0;
+            padding: 0.8rem;
+            border-radius: 0.8rem;
+        }
+    </style>
+</head>
+<body>
+<div class="fairness-card">
+    <div class="header">
+        <h1>⚖️ FairnessInspector</h1>
+        <p>Audit datasets & models · Detect hidden discrimination</p>
+    </div>
+    <div class="content">
+        <div class="dataset-info">
+            📊 <strong>Loan approval model (simulated)</strong><br>
+            <span id="datasetSummary">No dataset loaded — click "Load Sample Data"</span>
+        </div>
+
+        <div>
+            <button id="loadDataBtn">📂 Load Sample Data</button>
+            <button id="detectBiasBtn" class="outline">🔍 Measure Disparity</button>
+            <button id="fixBiasBtn" class="btn-warning">🛠️ Apply Fairness Correction</button>
+        </div>
+
+        <div id="resultsPanel" class="metric-panel" style="margin-top: 1.2rem;">
+            📋 <strong>Fairness Report</strong><br>
+            <span id="metricsText">Awaiting analysis...</span>
+        </div>
+
+        <div id="flagPanel" class="bias-flag" style="display: none;">
+            🚨 <strong>Bias Flag:</strong> <span id="flagMessage">Disparate impact detected</span>
+        </div>
+
+        <hr>
+        <div class="code-block">
+            📐 Disparate Impact Ratio = (Approval Rate Group B) / (Approval Rate Group A)<br>
+            Threshold: 0.8 → below indicates potential discrimination
+        </div>
+    </div>
+</div>
+
+<script>
+    let loanData = null;
+    let corrected = false;
+
+    function generateBiasedDataset() {
+        const data = [];
+        // Group A (privileged) 100 samples, Group B 100 samples
+        for (let i = 0; i < 120; i++) {
+            let group = i < 60 ? "Group_A" : "Group_B";
+            let approved = 0;
+            if (group === "Group_A") approved = Math.random() < 0.82 ? 1 : 0;
+            else approved = Math.random() < 0.38 ? 1 : 0;
+            data.push({ group, approved });
+        }
+        return data;
+    }
+
+    function computeMetrics(data) {
+        let groupAApprovals = data.filter(d => d.group === "Group_A" && d.approved === 1).length;
+        let groupATotal = data.filter(d => d.group === "Group_A").length;
+        let groupBApprovals = data.filter(d => d.group === "Group_B" && d.approved === 1).length;
+        let groupBTotal = data.filter(d => d.group === "Group_B").length;
+        let rateA = groupATotal === 0 ? 0 : groupAApprovals / groupATotal;
+        let rateB = groupBTotal === 0 ? 0 : groupBApprovals / groupBTotal;
+        let disparity = rateB / rateA;
+        return { rateA, rateB, disparity, groupAApprovals, groupBApprovals, total: data.length };
+    }
+
+    function updateUI() {
+        const datasetSummarySpan = document.getElementById("datasetSummary");
+        const metricsTextSpan = document.getElementById("metricsText");
+        const flagPanel = document.getElementById("flagPanel");
+        const flagMessageSpan = document.getElementById("flagMessage");
+
+        if (!loanData) {
+            datasetSummarySpan.innerText = "No dataset loaded — click 'Load Sample Data'";
+            metricsTextSpan.innerText = "No data available";
+            flagPanel.style.display = "none";
+            return;
+        }
+
+        const stats = computeMetrics(loanData);
+        datasetSummarySpan.innerText = `Loaded: ${stats.total} applications (Group A: ${stats.groupAApprovals} approvals, Group B: ${stats.groupBApprovals} approvals)`;
+        metricsTextSpan.innerHTML = `Group A approval rate: ${(stats.rateA * 100).toFixed(1)}%<br>Group B approval rate: ${(stats.rateB * 100).toFixed(1)}%<br><strong>Disparate Impact Ratio: ${stats.disparity.toFixed(3)}</strong>`;
+
+        if (stats.disparity < 0.8) {
+            flagPanel.style.display = "block";
+            flagPanel.className = "bias-flag";
+            flagMessageSpan.innerHTML = `Unfair disparity detected! Ratio ${stats.disparity.toFixed(3)} < 0.8 threshold. Potential systemic discrimination against Group B.`;
+        } else {
+            flagPanel.style.display = "block";
+            flagPanel.className = "fair-flag";
+            flagMessageSpan.innerHTML = `✅ Fairness metric within acceptable range. Ratio = ${stats.disparity.toFixed(3)} (≥0.8). No immediate bias flag.`;
+        }
+    }
+
+    document.getElementById("loadDataBtn").addEventListener("click", () => {
+        loanData = generateBiasedDataset();
+        corrected = false;
+        updateUI();
+    });
+
+    document.getElementById("detectBiasBtn").addEventListener("click", () => {
+        if (!loanData) {
+            alert("Please load dataset first");
+            return;
+        }
+        updateUI();
+    });
+
+    document.getElementById("fixBiasBtn").addEventListener("click", () => {
+        if (!loanData) {
+            alert("No dataset loaded");
+            return;
+        }
+        // Apply reweighing / resampling: adjust Group B to achieve parity near 0.75
+        const newData = [];
+        const groupAItems = loanData.filter(d => d.group === "Group_A");
+        const groupBItems = loanData.filter(d => d.group === "Group_B");
+        for (let item of groupAItems) newData.push(item);
+        for (let item of groupBItems) {
+            let fairApproval = Math.random() < 0.72 ? 1 : 0;
+            newData.push({ group: "Group_B", approved: fairApproval });
+        }
+        loanData = newData;
+        corrected = true;
+        updateUI();
+        const metricsTextSpan = document.getElementById("metricsText");
+        metricsTextSpan.innerHTML += "<br>🛠️ Fairness correction applied (rebalancing) — bias mitigated.";
+    });
+</script>
+</body>
+</html>
